@@ -39,26 +39,28 @@ trusted_clients =
 
 [octoprint_compat]
 
+[secrets]
+
 [history]
 
 [update_manager]
-enable_auto_refresh = True
-refresh_interval = 24
+enable_auto_refresh = False
+refresh_interval = 0
 enable_system_updates = False
 
-[update_manager Creality-Helper-Script]
-type = git_repo
+[update_manager klipper]
 channel = dev
-path = /usr/data/helper-script
-origin = https://github.com/Guilouz/Creality-Helper-Script.git
-primary_branch = main
-managed_services = klipper
+report_anomalies = False
 
-[timelapse]
-output_path = /usr/data/printer_data/timelapse/
-frame_path = /usr/data/printer_data/frames/
-ffmpeg_binary_path = /opt/bin/ffmpeg
-snapshoturl = http://localhost:8080/?action=snapshot
+[update_manager moonraker]
+channel = dev
+pinned_commit = abd2026b90d86fb738c6619be3ceefcedee2006c
+
+[update_manager fluidd]
+type = web
+channel = beta
+repo = fluidd-core/fluidd
+path = /usr/data/fluidd
 
 [update_manager mainsail]
 type = web
@@ -66,13 +68,48 @@ channel = beta
 repo = mainsail-crew/mainsail
 path = /usr/data/mainsail
 
-[update_manager mobileraker]
+[update_manager grumpyscreen]
+type = zip
+channel = stable
+repo = pellcorp/grumpyscreen
+path = /usr/data/grumpyscreen
+managed_services = grumpyscreen
+persistent_files = 
+	calibration.json
+	macros.cfg
+
+[webcam default]
+location = printer
+enabled = True
+service = mjpegstreamer
+flip_horizontal = False
+flip_vertical = False
+rotation = 0
+target_fps = 15
+target_fps_idle = 5
+stream_url = /webcam/?action=stream
+snapshot_url = /webcam/?action=snapshot
+
+[timelapse]
+output_path = /usr/data/printer_data/timelapse/
+frame_path = /usr/data/printer_data/frames/
+ffmpeg_binary_path = /usr/bin/ffmpeg-shim
+camera = default
+parkpos = back_right
+park_custom_pos_x = 0
+park_custom_pos_y = 0
+park_travel_speed = 400
+park_retract_speed = 40
+park_extrude_speed = 40
+park_retract_distance = 0.5
+park_extrude_distance = 0.5
+pixelformat = nv12
+constant_rate_factor = 23
+
+[update_manager timelapse]
 type = git_repo
-path = /usr/data/mobileraker_companion
-origin = https://github.com/Clon1998/mobileraker_companion.git
-virtualenv = /usr/data/mobileraker-env
 primary_branch = main
-requirements = scripts/mobileraker-requirements.txt
-install_script = scripts/install.sh
-managed_services = mobileraker
+path = /usr/data/moonraker-timelapse
+origin = https://github.com/mainsail-crew/moonraker-timelapse.git
+managed_services = klipper moonraker
 
