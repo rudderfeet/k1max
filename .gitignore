@@ -1,6 +1,6 @@
 gcodes/
 logs/
-config/kamp/.github
+timelapse/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
