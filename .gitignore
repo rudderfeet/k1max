@@ -1,6 +1,7 @@
 gcodes/
 logs/
 timelapse/
+frames/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
