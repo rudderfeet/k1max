@@ -1,6 +1,6 @@
 # K1 Max — SimpleAF Rebuild Runbook
 
-*Written 2026-12-13 after migrating from stock + Guilouz Helper Script to SimpleAF (pellcorp) with stock load cells. Updated 2026-12-14 with the homing-drift fix and `SCOTT_SOAK`.*
+*Written 2026-12-13 after migrating from stock + Guilouz Helper Script to SimpleAF (pellcorp) with stock load cells. Updated 2026-12-14 with the homing-drift fix and `SCOTT_SOAK`. Updated 2026-12-27 with the silicone brush nozzle wipe.*
 
 ## Baseline
 
@@ -31,6 +31,8 @@
    - Quick diagnosis: did the bed actually reach the nozzle? Yes → drift. Stopped short → look at `_PRE_HOME_Z` / homing config.
    - Note "on **z**" (homing) vs "on **probe**" (tap/mesh) in the error text.
 8. **`idle_timeout` is already 3600 s** (set in SimpleAF's `start_end.cfg`). Manual soaks under an hour are safe. Change it in SimpleAF's setting, not in a custom macro.
+9. **The stock load-cell wipe can't clean engineering filaments.** It wipes at print temp − 50 °C, capped at 150 °C, and the final Z tap is also at 150 °C or less. Hard residue (0.1–0.2 mm) then throws off Z zero and hurts first-layer adhesion. **Don't raise the cap:** that wipe drags the nozzle up to 0.15 mm into the plate. Fix: the silicone brush wipe (step 8a).
+10. **`END_PRINT` fast-cool is skipped when the bed is at 70 °C or above**, so it usually doesn't run on engineering prints. With `Bed_Warp_Stabilisation` on, the bed also stays hot after a print until the 1-hour idle timeout. Left that way on purpose, for back-to-back prints.
 
 ## Rebuild procedure
 
@@ -93,7 +95,7 @@ Host k1max 192.168.4.183
 ```
 [include scott_mccrory_macros.cfg]
 ```
-Check this line is still there after any `installer.sh --update`.
+Check this line is still there after any `installer.sh --update`. Also check that `[include loadcells_wipe.cfg]` is still commented out, because the installer can add it back (step 8a).
 
 **Skew profile (Califlower).** Add `[skew_correction]` to `printer.cfg`, and append to the `SAVE_CONFIG` block:
 ```
@@ -141,10 +143,90 @@ Workflow: `SCOTT_SOAK` (or `SCOTT_SOAK BED=110` for PC) → go prep print files 
 
 Notes:
 - SimpleAF `START_PRINT` takes `BED_TEMP` / `EXTRUDER_TEMP` (defaults 65 / 230). Pass them only when defined. Never pass `"n/a"`, which becomes 0.0 and means cold heaters.
-- Order inside `START_PRINT`: nozzle wipe → bed mesh → smart park → line purge. Skew loads after all of these, as Klipper recommends.
+- Order inside `START_PRINT`: nozzle wipe → bed mesh → final load-cell Z tap → smart park → line purge. Skew loads after all of these, as Klipper recommends.
 - SimpleAF hooks for future customization (define the macro and it gets called): `_SAF_NOZZLE_WIPE`, `_SAF_START_PRINT_BEFORE_BED_MESH`, `_SAF_START_PRINT_AFTER_BED_MESH`, `_SAF_SMART_PARK`, `_SAF_START_PRINT_BEFORE_LINE_PURGE`, `_SAF_LINE_PURGE`.
 - SimpleAF also has a built-in timed bed soak (`_WARP_STABILISE`, toggled by the `Bed_Warp_Stabilisation` pin). It isn't chamber-aware, so the manual `SCOTT_SOAK` is preferred.
 - Old macro nit: the dashed entries (`pa-cf`, `pc-cf`, `petg-cf`) never match because the sanitizer strips dashes. Delete them.
+
+### 8a. Silicone brush nozzle wipe (working 2026-12-27)
+**Hardware:** Calin3D's K1 Max wiper mount, printed in PA612-CF, with a Bambu A1-style silicone brush. The brush fit the mount as designed; peel the adhesive backing and press it on firmly. It sits at the front right, wiped along X300–306, Y0–38. Travel limits: X `position_max` 306.5, Y 306.
+
+**Config:**
+- Comment out `[include loadcells_wipe.cfg]` in `printer.cfg`. SimpleAF's docs warn of a collision risk if the stock wipe is used with a silicone brush on a non-K1C plate.
+- Exactly one wipe should be active: the stock include **or** the `_SAF_NOZZLE_WIPE` override below. If the brush comes off, swap back. With neither, `START_PRINT` silently skips the wipe.
+- The macro must finish with the nozzle at 150 °C or below, because the load-cell mesh taps the plate next.
+
+In `scott_mccrory_macros.cfg`:
+```
+[gcode_macro SCOTT_WIPE_NOZZLE]
+description: Hot wipe on the silicone brush (Calin3D design). Plate must be EMPTY.
+variable_wipe_z: 1.0    # tuned 2026-12-27; start at 5 and work down for a new brush
+gcode:
+  {% set print_temp = params.EXTRUDER_TEMP|default(270)|float %}
+  {% set wipe_z = printer["gcode_macro SCOTT_WIPE_NOZZLE"].wipe_z|float %}
+  {% set resume = printer.extruder.target|float %}
+  {% set tap = [resume, 150.0]|min if resume > 0 else 150.0 %}
+  {% set old_accel = printer.toolhead.max_accel %}
+
+  {% if "xyz" not in printer.toolhead.homed_axes %}
+    G28
+  {% endif %}
+  SAVE_GCODE_STATE NAME=scott_wipe
+  SET_VELOCITY_LIMIT ACCEL=8000
+
+  # park beside the brush BEFORE heating, so ooze misses the plate
+  G90
+  {% if printer.toolhead.position.z < 15 %}
+    G1 Z15 F1200
+  {% endif %}
+  G1 X306 Y45 F7000
+  RESPOND MSG="Wipe: heating nozzle to {print_temp - 35}"
+  M109 S{print_temp - 35}
+
+  # hot wipe, cooling as it goes
+  G1 Z{wipe_z} F600
+  M104 S{tap}
+  M106 S255
+  G4 P500
+  {% for i in range(5) %}
+    G1 X300 F15000
+    G1 X306 F15000
+    G1 Y32 F15000
+    G1 Y0 F15000
+  {% endfor %}
+  {% for i in range(4) %}
+    G1 Y38 F5000
+    G1 Y0 F5000
+  {% endfor %}
+
+  # second wipe as the plastic firms up
+  TEMPERATURE_WAIT SENSOR=extruder MAXIMUM={print_temp - 70}
+  G1 Y38 F5000
+  G1 Y0 F5000
+
+  # final wipe at tap temperature
+  TEMPERATURE_WAIT SENSOR=extruder MAXIMUM={tap + 5}
+  G1 Y38 F5000
+  G1 Y0 F5000
+  G1 Y45 F5000
+
+  G1 Z15 F1200
+  M106 S0
+  M104 S{tap if resume > 0 else 0}
+  SET_VELOCITY_LIMIT ACCEL={old_accel}
+  RESTORE_GCODE_STATE NAME=scott_wipe
+  RESPOND MSG="Wipe: done"
+
+[gcode_macro _SAF_NOZZLE_WIPE]
+gcode:
+  SCOTT_WIPE_NOZZLE {rawparams}
+```
+Live height tuning, no restart (lost at the next restart, so copy the final value into `variable_wipe_z`):
+```
+SET_GCODE_VARIABLE MACRO=SCOTT_WIPE_NOZZLE VARIABLE=wipe_z VALUE=1.0
+SCOTT_WIPE_NOZZLE
+```
+**Limit:** the wipe temperature comes from the *next* print, so it won't melt leftover engineering filament before a PLA print. Clean the nozzle by hand at every filament swap.
 
 ### 9. PrusaSlicer
 - Start G-code: `SCOTT_START_PRINT BED_TEMP=[first_layer_bed_temperature] EXTRUDER_TEMP=[first_layer_temperature] FILAMENT=[filament_type] NOZZLE={nozzle_diameter[0]}`
@@ -160,5 +242,7 @@ Small test print (first one: PETG money clip, 2026-12-13, clean). In the console
 ## References
 - SimpleAF wiki: https://pellcorp.github.io/creality-wiki/
 - Load cells: https://pellcorp.github.io/creality-wiki/loadcells/
+- Nozzle wipe: https://pellcorp.github.io/creality-wiki/nozzle_wipe/
+- K1 Max silicone wiper mount (Calin3D): https://makerworld.com/en/models/1547901-creality-k1-max-silicone-nozzle-wiper
 - Factory reset: https://pellcorp.github.io/creality-wiki/factory_reset/
 - Klipper skew correction: https://www.klipper3d.org/Skew_Correction.html
